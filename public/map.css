@@ -1,0 +1,154 @@
+/* the map room: a noir street map inside the panel */
+.mapwrap {
+  padding: 0 20px 6px;
+  flex: none;
+}
+.mapwrap[hidden] {
+  display: none;
+}
+#map {
+  height: clamp(170px, calc(var(--pw) * 0.8), 36vh);
+  border: 1px solid #e8e8e8;
+  background: #0c0c0c;
+}
+#map .leaflet-tile-pane {
+  filter: invert(1) grayscale(1) brightness(0.78) contrast(1.05);
+}
+#map .leaflet-control-attribution {
+  background: rgba(0, 0, 0, 0.6);
+  color: #aaa;
+  font-size: 9px;
+}
+#map .leaflet-control-attribution a {
+  color: #ccc;
+}
+#map .leaflet-bar a {
+  background: #1a1a1a;
+  color: #eee;
+  border-bottom-color: #555;
+}
+#map .leaflet-popup-content-wrapper,
+#map .leaflet-popup-tip {
+  background: #1a1a1a;
+  color: #eee;
+  border-radius: 0;
+  border: 1px solid #e8e8e8;
+}
+.mpop {
+  font: 13px var(--body);
+  display: grid;
+  gap: 4px;
+}
+.mpop a {
+  color: #fff;
+}
+.mdist {
+  color: #aaa;
+  font-size: 11px;
+}
+.pin {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #f0f0f0;
+  border: 2px solid #0c0c0c;
+  box-shadow: 0 0 0 1px #f0f0f0;
+}
+.pin.seen {
+  background: #555;
+  box-shadow: 0 0 0 1px #777;
+}
+.pin.near {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 14px 4px rgba(255, 255, 255, 0.7);
+}
+.pin.me {
+  background: #fff;
+  border-color: #0c0c0c;
+  animation: mepulse 2.2s ease-out infinite;
+}
+.pin.pick {
+  background: transparent;
+  border: 2px dashed #fff;
+  box-shadow: none;
+}
+@keyframes mepulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.7);
+  }
+  100% {
+    box-shadow: 0 0 0 16px rgba(255, 255, 255, 0);
+  }
+}
+.mtools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding-top: 8px;
+}
+.mbtn {
+  background: none;
+  border: 1px solid #e8e8e8;
+  color: #e8e8e8;
+  padding: 5px 11px;
+  font: 700 10px var(--body);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.mbtn:hover {
+  background: #e8e8e8;
+  color: #0f0f0f;
+}
+.mnote {
+  font-size: 12px;
+  color: #aaa;
+  margin-left: auto;
+  text-align: right;
+}
+.geo {
+  display: grid;
+  gap: 4px;
+  padding-top: 6px;
+}
+.geo:empty {
+  display: none;
+}
+.ghint {
+  font-size: 12px;
+  color: #aaa;
+}
+.gres {
+  background: #1a1a1a;
+  border: 1px solid #555;
+  color: #eee;
+  text-align: left;
+  padding: 8px 10px;
+  font: 13px var(--body);
+}
+.gres:hover {
+  border-color: #fff;
+}
+li .t.link {
+  cursor: pointer;
+}
+li .t small.dist {
+  display: block;
+  color: #aaa;
+  font-size: 11px;
+}
+li .t a.out {
+  color: #e8e8e8;
+  text-decoration: none;
+  margin-left: 8px;
+  opacity: 0.7;
+}
+li .t a.out:hover {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pin.me {
+    animation: none;
+  }
+}

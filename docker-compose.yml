@@ -1,0 +1,45 @@
+# Shmuland on your own server, with automatic HTTPS from Caddy.
+#   1. Point your domain's DNS (A / AAAA record) at the server.
+#   2. Fill in DOMAIN, PIN and SESSION_SECRET in .env (see .env.example).
+#   3. docker compose up -d --build
+services:
+  app:
+    build: .
+    image: shmuland
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # believe X-Forwarded-For only when it comes from Caddy on the private Docker network
+      TRUST_PROXY: uniquelocal
+    volumes:
+      - house-data:/data
+    user: node
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # no "ports" on purpose: the app is reachable only through Caddy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  house-data:
+  caddy-data:
+  caddy-config:

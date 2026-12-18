@@ -1,0 +1,7 @@
+# Caddy gets and renews the HTTPS certificate for DOMAIN automatically
+# and redirects http:// to https://.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+	header -Server
+}
