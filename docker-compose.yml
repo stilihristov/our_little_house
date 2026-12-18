@@ -1,6 +1,6 @@
 # Shmuland on your own server, with automatic HTTPS from Caddy.
 #   1. Point your domain's DNS (A / AAAA record) at the server.
-#   2. Fill in DOMAIN, PIN and SESSION_SECRET in .env (see .env.example).
+#   2. Fill in DOMAIN, PIN or PIN_HASH, and SESSION_SECRET in .env (see .env.example).
 #   3. docker compose up -d --build
 services:
   app:

@@ -1,3 +1,4 @@
+import { createAuthStore } from "./auth-store.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -77,6 +78,7 @@ export function openStore(filename) {
   }
 
   return {
+    auth: createAuthStore(db),
     ping: () => ping.get(),
     close: () => db.close(),
     state: () => ({ items: list.all().map(toItem), started }),

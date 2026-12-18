@@ -22,7 +22,7 @@ export function createApp({ config, store, search = createSearch() }) {
   // Only authenticated imports need the larger body allowance.
   const smallBody = express.json({ limit: "10kb", inflate: false });
   api.post("/unlock", smallBody);
-  registerAuth(api, config);
+  registerAuth(api, config, store.auth);
   api.post("/pins/import", express.json({ limit: "300kb", inflate: false }), (req, res) => {
     const pins = req.body?.pins;
     if (!Array.isArray(pins)) return res.status(400).json({ error: "Need a list of pins" });

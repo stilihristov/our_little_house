@@ -97,7 +97,7 @@ async function api(method, url, body) {
     credentials: "same-origin",
   });
   if (r.status === 401 && url !== "/api/unlock") {
-    lock();
+    if (online) returnToGate();
     throw Object.assign(new Error("locked"), { status: 401 });
   }
   if (!r.ok) {
@@ -217,19 +217,31 @@ function unlock() {
     if (online) document.querySelectorAll(".curt").forEach((c) => (c.style.display = "none"));
   }, 2700);
 }
-function lock() {
+// Reload to discard all private UI state, including Leaflet layers and pending edits.
+function returnToGate() {
   online = false;
-  if (currentRoom) closeRoom();
-  items = [];
-  started = null;
-  $("#list").replaceChildren();
-  document.querySelectorAll(".curt").forEach((c) => (c.style.display = ""));
   document.body.classList.remove("open");
-  $("#gate").inert = false;
-  $("#gate").classList.remove("gone");
-  pin.focus();
-  pin.value = "";
+  document.body.inert = true;
+  document.body.style.visibility = "hidden";
+  location.reload();
 }
+
+const tabs = "BroadcastChannel" in window ? new BroadcastChannel("house-session") : null;
+tabs?.addEventListener("message", (event) => {
+  if (event.data === "logout" && online) returnToGate();
+});
+$("#lockHouse").addEventListener("click", async () => {
+  const button = $("#lockHouse");
+  button.disabled = true;
+  try {
+    await api("POST", "/api/logout");
+    tabs?.postMessage("logout");
+    returnToGate();
+  } catch {
+    button.disabled = false;
+    $("#lockError").textContent = "Couldn’t lock this device. Check your connection and retry.";
+  }
+});
 function shake() {
   gf.classList.remove("no");
   void gf.offsetWidth;
@@ -244,9 +256,12 @@ function pinShape() {
 function pause(seconds) {
   pin.disabled = true;
   pin.placeholder = "wait";
+  const duration = seconds < 60 ? seconds + " seconds" : Math.ceil(seconds / 60) + " min";
+  $("#gateMessage").textContent = "Try again in " + duration + ".";
   clearTimeout(pauseTimer);
   pauseTimer = setTimeout(
     () => {
+      $("#gateMessage").textContent = "";
       pin.disabled = false;
       pinShape();
       pin.focus();
@@ -265,14 +280,21 @@ async function check() {
   const v = pin.value;
   if (checking || !v || pin.disabled) return;
   checking = true;
+  pin.readOnly = true;
+  $("#gateMessage").textContent = "";
   try {
     await api("POST", "/api/unlock", { pin: v });
     unlock();
   } catch (e) {
     shake();
     if (e.status === 429) pause(e.retryAfter || 60);
+    else
+      $("#gateMessage").textContent =
+        e.status === 401 ? "Incorrect PIN." : "Unable to sign in. Please retry.";
+  } finally {
+    pin.readOnly = false;
+    checking = false;
   }
-  checking = false;
 }
 house.updateGrowth(items, started);
 // a numeric PIN auto-submits once all digits are typed; anything else submits with Enter

@@ -1,16 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { databasePath } from "./helpers.js";
 import Database from "better-sqlite3";
 import { openStore } from "../src/store.js";
-
-function databasePath(t) {
-  const dir = mkdtempSync(join(tmpdir(), "house-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return join(dir, "house.db");
-}
 
 test("clearing all lists and reopening the database does not restore sample data", (t) => {
   const filename = databasePath(t);

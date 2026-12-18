@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { readCredential } from "./pin.js";
 import path from "node:path";
 
 function trustProxy(value) {
@@ -25,20 +26,18 @@ function integer(env, key, fallback, max) {
 
 export function readConfig(env) {
   const production = env.NODE_ENV === "production";
-  const pin = env.PIN?.trim() ?? "";
-  if (pin.length < 4 || pin.length > 64) throw new Error("PIN must be 4 to 64 characters.");
+  const credential = readCredential(env);
   if ((production || env.SESSION_SECRET) && (env.SESSION_SECRET?.length ?? 0) < 32)
     throw new Error("SESSION_SECRET must contain at least 32 characters.");
   if (env.COOKIE_SECURE && !["true", "false"].includes(env.COOKIE_SECURE))
     throw new Error("COOKIE_SECURE must be true or false.");
   if (!env.SESSION_SECRET)
     console.warn("Using a temporary signing key. Sessions expire on restart.");
-  if (pin.length < 6) console.warn("A PIN of at least six characters is recommended.");
 
   return {
     port: integer(env, "PORT", 3000, 65535),
     dbPath: env.DB_PATH || path.resolve(import.meta.dirname, "../data/house.db"),
-    pin,
+    credential,
     secret: env.SESSION_SECRET || randomBytes(32).toString("hex"),
     secure: env.COOKIE_SECURE ? env.COOKIE_SECURE === "true" : production,
     sessionDays: integer(env, "SESSION_DAYS", 30, 365),
