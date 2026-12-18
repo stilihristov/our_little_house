@@ -1,76 +1,78 @@
-import crypto from "node:crypto";
-import { addressKey, createAttemptLimit } from "./attempts.js";
+import { createHmac, randomBytes } from "node:crypto";
+import { addressKey } from "./attempts.js";
+import { matchesPin } from "./pin.js";
 
-export function registerAuth(
-  api,
-  { pin: PIN, secure: COOKIE_SECURE, secret: SECRET, sessionDays: SESSION_DAYS, dailyLimit },
-) {
-  const attempts = createAttemptLimit(dailyLimit);
-  // The signing key mixes in the PIN, so changing the PIN (or SESSION_SECRET) logs every device out.
-  const KEY = crypto
-    .createHmac("sha256", SECRET)
-    .update("pin\0" + PIN)
-    .digest();
-  const mac = (v) => crypto.createHmac("sha256", KEY).update(v).digest("base64url");
-  const COOKIE = COOKIE_SECURE ? "__Host-olh" : "olh"; // __Host- can't be set or overwritten by sibling subdomains
+const mac = (key, value) => createHmac("sha256", key).update(value).digest("base64url");
 
-  function newToken() {
-    const exp = String(Date.now() + SESSION_DAYS * 864e5);
-    return exp + "." + mac(exp);
+function readToken(req, name) {
+  for (const part of (req.headers.cookie || "").split(";")) {
+    const cookie = part.trim();
+    if (cookie.startsWith(name + "=")) return cookie.slice(name.length + 1);
   }
-  function validToken(token) {
-    const m = /^(\d{1,16})\.([\w-]{43})$/.exec(token || "");
-    if (!m) return false;
-    const given = Buffer.from(m[2]),
-      want = Buffer.from(mac(m[1]));
-    return (
-      given.length === want.length &&
-      crypto.timingSafeEqual(given, want) &&
-      Number(m[1]) > Date.now()
-    );
-  }
-  function readCookie(req) {
-    for (const part of (req.headers.cookie || "").split(";")) {
-      const i = part.indexOf("=");
-      if (i > 0 && part.slice(0, i).trim() === COOKIE) return part.slice(i + 1).trim();
-    }
-    return "";
-  }
-  const loggedIn = (req) => validToken(readCookie(req));
+  return "";
+}
 
-  // Compare fixed-length digests so the comparison takes the same time whatever was typed.
-  const pinDigest = (p) => crypto.createHmac("sha256", SECRET).update(p).digest();
-  const PIN_DIGEST = pinDigest(PIN);
-  const pinMatches = (p) => crypto.timingSafeEqual(pinDigest(p), PIN_DIGEST);
+export function registerAuth(api, config, store) {
+  const { credential, secure, secret, sessionDays, dailyLimit } = config;
+  const name = secure ? "__Host-olh" : "olh";
+  const cookieOptions = { httpOnly: true, secure, sameSite: "strict", path: "/" };
+  const lifetime = sessionDays * 86_400_000;
+  // Rotation invalidates old devices even if the previous credential is later restored.
+  const key = mac(secret, JSON.stringify([credential.hashed, credential.value]));
+  store.initialize(mac(key, "binding"), Date.now());
+
+  function sessionDigest(req) {
+    const token = readToken(req, name);
+    return /^[\w-]{43}$/.test(token) ? mac(key, "session:" + token) : null;
+  }
+  function loggedIn(req) {
+    const digest = sessionDigest(req);
+    return digest !== null && store.isActive(digest, Date.now());
+  }
 
   api.get("/session", (req, res) => {
-    const numeric = /^\d+$/.test(PIN);
-    res.json({ ok: loggedIn(req), pin: numeric ? { numeric, length: PIN.length } : { numeric } });
+    const pin = credential.digits
+      ? { numeric: true, length: credential.digits }
+      : { numeric: false };
+    res.json({ ok: loggedIn(req), pin });
   });
 
-  api.post("/unlock", (req, res) => {
-    const addr = addressKey(req.ip);
-    const wait = attempts.waitMs(addr);
-    if (wait > 0) {
-      res.set("Retry-After", String(Math.ceil(wait / 1000)));
-      return res.status(429).json({ error: "Too many wrong tries. Try again later." });
-    }
+  // Bound memory use for simultaneous scrypt checks on small hosts.
+  let pending = 0;
+  api.post("/unlock", async (req, res, next) => {
     const pin = req.body?.pin;
     if (typeof pin !== "string" || !pin || pin.length > 64)
       return res.status(400).json({ error: "Enter the PIN" });
-    if (!pinMatches(pin)) {
-      attempts.fail(addr);
-      console.warn(`[unlock] Wrong PIN from ${addr}`);
-      return res.status(401).json({ error: "Wrong PIN" });
+    if (pending >= 2)
+      return res.set("Retry-After", "2").status(429).json({ error: "Try again shortly." });
+    const address = mac(store.addressSalt, addressKey(req.ip));
+    pending++;
+    try {
+      const attempt = store.reserve(address, dailyLimit, Date.now());
+      if (attempt.waitMs) {
+        res.set("Retry-After", String(Math.ceil(attempt.waitMs / 1000)));
+        return res.status(429).json({ error: "Too many attempts. Try again later." });
+      }
+      if (!(await matchesPin(credential, pin))) return res.status(401).json({ error: "Wrong PIN" });
+      store.success(address, attempt.id);
+      const token = randomBytes(32).toString("base64url");
+      const now = Date.now();
+      store.createSession(mac(key, "session:" + token), now + lifetime, sessionDigest(req), now);
+      res.cookie(name, token, { ...cookieOptions, maxAge: lifetime });
+      res.json({ ok: true });
+    } catch (error) {
+      next(error);
+    } finally {
+      pending--;
     }
-    attempts.clearAddress(addr);
-    res.append(
-      "Set-Cookie",
-      `${COOKIE}=${newToken()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}${COOKIE_SECURE ? "; Secure" : ""}`,
-    );
-    res.json({ ok: true });
   });
 
-  // everything below needs the login cookie
+  api.post("/logout", (req, res) => {
+    const digest = sessionDigest(req);
+    if (digest) store.revoke(digest);
+    res.clearCookie(name, cookieOptions);
+    res.status(204).end();
+  });
+
   api.use((req, res, next) => (loggedIn(req) ? next() : res.status(401).json({ error: "Locked" })));
 }

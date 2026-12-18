@@ -1,3 +1,5 @@
+import { hashPin } from "../src/pin.js";
+import { databasePath } from "./helpers.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -6,14 +8,17 @@ import { readConfig } from "../src/config.js";
 import { openStore } from "../src/store.js";
 
 async function start(t, options = {}) {
-  const config = readConfig({ PIN: "123456", SESSION_SECRET: "s".repeat(32), ...options.env });
-  const store = openStore(":memory:");
+  const env = { PIN: "123456", SESSION_SECRET: "s".repeat(32), ...options.env };
+  const config = readConfig(env);
+  const store = openStore(options.filename ?? ":memory:");
   const server = createApp({ config, store, search: options.search }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(async () => {
+  async function close() {
+    if (!server.listening) return;
     await new Promise((resolve) => server.close(resolve));
     store.close();
-  });
+  }
+  t.after(close);
 
   let cookie = "";
   async function request(method, path, body, headers = {}) {
@@ -26,15 +31,15 @@ async function start(t, options = {}) {
     if (setCookie) cookie = setCookie.split(";")[0];
     return response;
   }
-  async function unlock() {
-    const response = await request("POST", "/api/unlock", { pin: config.pin });
+  async function unlock(pin = env.PIN) {
+    const response = await request("POST", "/api/unlock", { pin });
     assert.equal(response.status, 200);
     return response.headers.get("set-cookie");
   }
-  return { request, unlock };
+  return { request, unlock, close };
 }
 
-test("health and session metadata are public, lists and imports require a signed cookie", async (t) => {
+test("health and session metadata are public, lists and imports require a valid session", async (t) => {
   const { request, unlock } = await start(t);
   assert.equal(await (await request("GET", "/healthz")).text(), "ok");
   const session = await request("GET", "/api/session");
@@ -46,15 +51,22 @@ test("health and session metadata are public, lists and imports require a signed
   assert.match(cookie, /HttpOnly/);
   assert.match(cookie, /SameSite=Strict/);
   assert.equal((await request("GET", "/api/state")).status, 200);
-  const forged = cookie.split(";")[0] + "x";
+  const valid = cookie.split(";")[0];
+  const forged = valid.slice(0, -1) + (valid.endsWith("x") ? "y" : "x");
   assert.equal((await request("GET", "/api/state", undefined, { cookie: forged })).status, 401);
 });
 
 test("production cookies expire on PIN rotation even with the same signing secret", async (t) => {
-  const first = await start(t, { env: { NODE_ENV: "production" } });
+  const filename = databasePath(t);
+  const first = await start(t, { filename, env: { NODE_ENV: "production" } });
   const cookie = await first.unlock();
-  assert.match(cookie, /^__Host-olh=.*; Secure$/);
-  const second = await start(t, { env: { NODE_ENV: "production", PIN: "654321" } });
+  assert.match(cookie, /^__Host-olh=/);
+  const attributes = cookie.split("; ").slice(1);
+  for (const flag of ["Secure", "HttpOnly", "SameSite=Strict", "Path=/"])
+    assert.ok(attributes.includes(flag));
+  assert.ok(!attributes.some((flag) => flag.startsWith("Domain=")));
+  await first.close();
+  const second = await start(t, { filename, env: { NODE_ENV: "production", PIN: "654321" } });
   const response = await second.request("GET", "/api/state", undefined, {
     cookie: cookie.split(";")[0],
   });
@@ -138,4 +150,85 @@ test("search stays behind the gate and handles upstream failures", async (t) => 
   await unlock();
   assert.equal((await request("GET", "/api/geocode")).status, 400);
   assert.equal((await request("GET", path)).status, 502);
+});
+
+test("locking one device revokes its cookie without signing the other out", async (t) => {
+  const { request, unlock } = await start(t);
+  const first = (await unlock()).split(";")[0];
+  const other = await request("POST", "/api/unlock", { pin: "123456" }, { cookie: "" });
+  const second = other.headers.get("set-cookie").split(";")[0];
+  assert.notEqual(first, second);
+  const logout = await request("POST", "/api/logout", undefined, { cookie: first });
+  assert.equal(logout.status, 204);
+  assert.match(logout.headers.get("set-cookie"), /Expires=Thu, 01 Jan 1970/);
+  const state = (cookie) => request("GET", "/api/state", undefined, { cookie });
+  assert.equal((await state(first)).status, 401);
+  assert.equal((await state(second)).status, 200);
+});
+
+test("a restart preserves signed-in devices and the failed attempt limit", async (t) => {
+  const filename = databasePath(t);
+  const settings = { filename, env: { MAX_FAILS_PER_DAY: "1" } };
+  const first = await start(t, settings);
+  const cookie = (await first.unlock()).split(";")[0];
+  await first.request("POST", "/api/unlock", { pin: "wrong" });
+  await first.close();
+  const second = await start(t, settings);
+  assert.equal((await second.request("GET", "/api/state", undefined, { cookie })).status, 200);
+  assert.equal((await second.request("POST", "/api/unlock", { pin: "123456" })).status, 429);
+});
+
+test("a salted PIN hash keeps numeric auto-submit and rejects an incorrect PIN", async (t) => {
+  const PIN_HASH = await hashPin("012345");
+  const { request, unlock } = await start(t, { env: { PIN: "", PIN_HASH } });
+  const session = await request("GET", "/api/session");
+  assert.deepEqual(await session.json(), { ok: false, pin: { numeric: true, length: 6 } });
+  assert.equal((await request("POST", "/api/unlock", { pin: "654321" })).status, 401);
+  await unlock("012345");
+  assert.equal((await request("GET", "/api/state")).status, 200);
+});
+
+test("configuration fails closed for ambiguous or malformed credentials", () => {
+  assert.throws(() => readConfig({ PIN: "123456", PIN_HASH: "bad" }), /only one/);
+  assert.throws(() => readConfig({ PIN_HASH: "bad" }), /Invalid PIN_HASH/);
+  assert.throws(() => readConfig({}), /PIN/);
+});
+
+test("passphrase metadata omits length and rotation of the signing key revokes sessions", async (t) => {
+  const filename = databasePath(t);
+  const env = { PIN: "an example long phrase" };
+  const first = await start(t, { filename, env });
+  const session = await first.request("GET", "/api/session");
+  assert.deepEqual(await session.json(), { ok: false, pin: { numeric: false } });
+  const cookie = (await first.unlock()).split(";")[0];
+  await first.close();
+  const second = await start(t, { filename, env: { ...env, SESSION_SECRET: "z".repeat(32) } });
+  assert.equal((await second.request("GET", "/api/state", undefined, { cookie })).status, 401);
+});
+
+test("re-authentication rotates the cookie and cross-site logout is blocked", async (t) => {
+  const { request, unlock } = await start(t);
+  const old = (await unlock()).split(";")[0];
+  const current = (await unlock()).split(";")[0];
+  assert.notEqual(current, old);
+  assert.equal((await request("GET", "/api/state", undefined, { cookie: old })).status, 401);
+  const blocked = await request("POST", "/api/logout", undefined, {
+    "Sec-Fetch-Site": "cross-site",
+  });
+  assert.equal(blocked.status, 403);
+  assert.equal((await request("GET", "/api/state")).status, 200);
+});
+
+test("per-address limits persist independently of session key rotation", async (t) => {
+  const filename = databasePath(t);
+  const first = await start(t, { filename });
+  for (let i = 0; i < 5; i++) {
+    const attempt = await first.request("POST", "/api/unlock", { pin: "incorrect" });
+    assert.equal(attempt.status, 401);
+  }
+  await first.close();
+  const second = await start(t, { filename, env: { SESSION_SECRET: "b".repeat(32) } });
+  const response = await second.request("POST", "/api/unlock", { pin: "123456" });
+  assert.equal(response.status, 429);
+  assert.ok(Number(response.headers.get("Retry-After")) <= 900);
 });

@@ -15,7 +15,7 @@ cp .env.example .env
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). A numeric PIN submits automatically. Press Enter for a passphrase. The first run creates `data/house.db` and loads eight sample films. A development session lasts until restart unless you set `SESSION_SECRET`.
+Open [localhost:3000](http://localhost:3000). A numeric PIN submits automatically. Press Enter for a passphrase. The first run creates `data/house.db` and loads eight sample films. Select **Lock** in the house view to sign out the current browser. Setting `SESSION_SECRET` keeps a development session valid across restarts. For a hashed PIN, see [authentication setup](docs/deployment.md#authentication).
 
 ## Explore the house
 
@@ -37,7 +37,7 @@ The browser sends a small patch when you tick an item. Express checks the sessio
 | Code | Responsibility |
 | --- | --- |
 | [server.js](server.js) and [src/config.js](src/config.js) | Validate environment settings, start the HTTP server and close SQLite on shutdown. |
-| [src/app.js](src/app.js) and [src/auth.js](src/auth.js) | Assemble the Express routes, check the shared PIN and issue signed cookies. |
+| [src/app.js](src/app.js) and [src/auth.js](src/auth.js) | Assemble the Express routes, check the shared PIN and manage revocable device sessions. |
 | [src/items.js](src/items.js) and [src/store.js](src/store.js) | Validate input, migrate existing databases and import map pins in transactions. |
 | [public/app.js](public/app.js) and [public/lists.js](public/lists.js) | Synchronize state, filter lists and render controls. |
 | [public/scene/](public/scene/) | Build the house, animate the lamp and dog, and project pointer positions into the scene. |
@@ -45,7 +45,7 @@ The browser sends a small patch when you tick an item. Express checks the sessio
 
 ### Design choices
 
-- **One household per instance.** Both people share a PIN and have equal access to every list. The app uses one SQLite file and a process-local login limiter. Run one instance with persistent storage.
+- **One household per instance.** Both people share a PIN and have equal access to every list. One SQLite file stores the lists, session digests and recent sign-in failures. Run one instance with persistent storage.
 - **Synchronization.** Visible tabs poll every five seconds, pausing while the add field has focus. With a 2,000-item limit, each refresh can fetch the full list. Concurrent edits to the same field use the last saved value.
 - **Map privacy.** The browser parses imports locally and submits names and coordinates. Opening the map requests tiles from OpenStreetMap. Searches go through the server to Nominatim. Nearby distances are calculated in the browser.
 

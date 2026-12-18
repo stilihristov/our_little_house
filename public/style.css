@@ -1189,3 +1189,39 @@ button,
 #scene:focus {
   outline: none;
 }
+
+#gateMessage {
+  position: absolute;
+  top: calc(50% + 50px);
+  color: #ddd;
+  font: 14px var(--body);
+}
+#lockHouse,
+#lockError {
+  display: none;
+  position: fixed;
+  z-index: 4;
+  right: max(16px, env(safe-area-inset-right));
+  top: calc(12px + env(safe-area-inset-top));
+  padding: 0 12px;
+  min-height: 44px;
+  background: #101010db;
+  color: #ddd;
+  border: 1px solid #ffffff38;
+  align-items: center;
+  gap: 7px;
+  font: 13px var(--body);
+}
+body.open:not(.inroom, .tossing) #lockHouse,
+body.open:not(.inroom, .tossing) #lockError:not(:empty) {
+  display: flex;
+}
+#lockHouse:hover,
+#lockHouse:focus-visible {
+  border-color: currentColor;
+  color: white;
+}
+#lockError {
+  top: calc(64px + env(safe-area-inset-top));
+  max-width: min(300px, 80vw);
+}

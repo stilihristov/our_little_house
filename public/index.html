@@ -31,7 +31,24 @@
           autofocus
         /><button aria-label="Enter">→</button>
       </form>
+      <span id="gateMessage" role="status"></span>
     </div>
+    <button id="lockHouse" type="button" aria-label="Lock this device" title="Lock this device">
+      <svg
+        viewBox="0 0 24 24"
+        width="17"
+        height="17"
+        aria-hidden="true"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+      >
+        <rect x="5" y="10" width="14" height="11" rx="2" />
+        <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+      </svg>
+      <span>Lock</span>
+    </button>
+    <div id="lockError" role="alert"></div>
     <div id="veil"></div>
     <div id="vign"></div>
     <div id="grain"></div>
