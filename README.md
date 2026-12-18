@@ -1,92 +1,72 @@
 # Our Little House
 
-A 3D plaster house for two. Each room holds a shared list (movies, food, dates, places), the furniture can be rearranged, and the house grows over time. FastAPI serves the page, stores everything in SQLite and pushes changes live over a WebSocket.
+Shmuland is a shared planner for two people. A Three.js house gives each list a room. Finishing a film adds a block to the living room, and a column in the garden grows with the age of the house.
 
-```
-app/
-  main.py           FastAPI app: auth, REST API, WebSocket, SQLite
-  static/index.html the whole 3D front end (three.js from a CDN)
-model/
-  scene.json        the 3D scene dumped from the page
-  build3dm.py       turns scene.json into a Rhino .3dm
-Dockerfile
-fly.toml.example    Fly.io config, copy it to fly.toml
-```
+![The house illuminated by a hanging lamp, with the movie screen on the left and a folded map in front](docs/house.png)
 
-## Run it locally
+## Run locally
 
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-HOUSE_PASSWORD=1234 uvicorn app.main:app --reload
+Use a current Node.js 24 release (24.22.1 or later) and a browser with WebGL. The server serves the JavaScript modules directly, so there is no frontend build step.
+
+```sh
+npm ci --ignore-scripts
+cp .env.example .env
+# Set PIN in .env to a private code or passphrase.
+npm run dev
 ```
 
-Open http://localhost:8000 and enter the PIN. The database is created at `data/house.db` on first start, seeded with the movie list, and today is saved as day 1.
+Open [localhost:3000](http://localhost:3000). A numeric PIN submits automatically. Press Enter for a passphrase. The first run creates `data/house.db` and loads eight sample films. A development session lasts until restart unless you set `SESSION_SECRET`.
 
-## Settings (environment variables)
+## Explore the house
 
-| Variable | What it does | Default |
-|---|---|---|
-| `HOUSE_PASSWORD` | The shared 4-digit PIN for both of you. The app won't start without it | required |
-| `HOUSE_SECRET` | Signs the login cookie. Set it, or everyone is logged out on every restart | random each start |
-| `HOUSE_DB` | Path to the SQLite file | `data/house.db` |
-| `HOUSE_HTTPS` | Set to `1` behind HTTPS so the cookie is marked secure | off |
+Click a room or press its number. Use **Q** and **E** to rotate, swipe sideways on touchscreens, and press **Escape** to return to the house.
 
-Generate a secret with `python -c "import secrets; print(secrets.token_hex(32))"`.
+| Key | Room | Try it |
+| --- | --- | --- |
+| 1 | Living room | Add a film, mark it as a favourite, then tick it off and check the Done filter. |
+| 2 | Map room | Tap a spot and name it, search for a place, or import saved locations. |
+| 3 | Bedroom | Collect date ideas and mark the ones you have tried. |
+| 4 | Garden | Plan trips and see the shapes added by completed items across all rooms. |
 
-## Deploy option A: Fly.io (simplest)
+For a quick demo, open the house in two windows. Change a list in one and watch the other update on its next refresh. Click the basin outside the house and press **Space** to settle a choice with a coin toss.
 
-The machine sleeps when nobody is using it, so this costs very little.
+## How it works
 
-```bash
-cp fly.toml.example fly.toml                  # then set your own app name in it
-fly launch --no-deploy --copy-config
-fly volumes create house_data --size 1 --region fra
-fly secrets set HOUSE_PASSWORD=<your PIN> HOUSE_SECRET=$(python -c "import secrets;print(secrets.token_hex(32))")
-fly deploy
+The browser sends a small patch when you tick an item. Express checks the session and validates the fields. SQLite records the completion time and returns the updated row. The browser uses that row to redraw the list and update the 3D scene.
+
+| Code | Responsibility |
+| --- | --- |
+| [server.js](server.js) and [src/config.js](src/config.js) | Validate environment settings, start the HTTP server and close SQLite on shutdown. |
+| [src/app.js](src/app.js) and [src/auth.js](src/auth.js) | Assemble the Express routes, check the shared PIN and issue signed cookies. |
+| [src/items.js](src/items.js) and [src/store.js](src/store.js) | Validate input, migrate existing databases and import map pins in transactions. |
+| [public/app.js](public/app.js) and [public/lists.js](public/lists.js) | Synchronize state, filter lists and render controls. |
+| [public/scene/](public/scene/) | Build the house, animate the lamp and dog, and project pointer positions into the scene. |
+| [public/map.js](public/map.js) and [public/places.js](public/places.js) | Display Leaflet markers and read GeoJSON, KML and Google Maps CSV exports locally. |
+
+### Design choices
+
+- **One household per instance.** Both people share a PIN and have equal access to every list. The app uses one SQLite file and a process-local login limiter. Run one instance with persistent storage.
+- **Synchronization.** Visible tabs poll every five seconds, pausing while the add field has focus. With a 2,000-item limit, each refresh can fetch the full list. Concurrent edits to the same field use the last saved value.
+- **Map privacy.** The browser parses imports locally and submits names and coordinates. Opening the map requests tiles from OpenStreetMap. Searches go through the server to Nominatim. Nearby distances are calculated in the browser.
+
+## Checks
+
+```sh
+npm test
+npm run format:check
 ```
 
-Keep it to one machine: SQLite lives on one volume, so don't scale out. `fly.toml` is git-ignored so your app name stays out of the repo.
+The [tests](test/) use Node's test runner, isolated HTTP servers and temporary SQLite databases. They cover authentication, request validation, list changes, map imports and upgrades from the earlier schema. Run `npm run format` to apply the shared style. Vendored libraries are excluded.
 
-## Deploy option B: any small VPS (e.g. Hetzner)
-
-```bash
-docker build -t little-house .
-docker run -d --name house --restart unless-stopped -p 127.0.0.1:8000:8000 \
-  -v house-data:/data -e HOUSE_PASSWORD=... -e HOUSE_SECRET=... -e HOUSE_HTTPS=1 little-house
-```
-
-Put Caddy in front for automatic HTTPS (it proxies WebSockets without extra config):
-
-```
-house.yourdomain.com {
-    reverse_proxy 127.0.0.1:8000
-}
-```
+See [deployment and configuration](docs/deployment.md) for Docker, Fly.io, backups and migration notes.
 
 ## Rhino model
 
-`model/scene.json` is a dump of the page's scene: every box, cylinder and sphere with its transform, colour and layer. Turn it into a `.3dm` with real solids and nested layers:
+[model/scene.json](model/scene.json) is a snapshot of the earlier house design. To rebuild that snapshot as Rhino solids and layers, install `rhino3dm` in a Python environment and run the exporter.
 
-```bash
-pip install rhino3dm
+```sh
+python -m pip install rhino3dm
 python model/build3dm.py model/scene.json model/our-little-house.3dm
 ```
 
-## Backups
-
-Everything is in one file. Copy it while the app runs:
-
-```bash
-sqlite3 /data/house.db ".backup '/data/house-$(date +%F).db'"
-```
-
-## API
-
-All routes need the login cookie except `/api/login` and `/healthz`.
-
-- `POST /api/login` `{password}` (5 wrong tries per device per 15 minutes, 30 overall per hour)
-- `GET /api/state` returns `{items, layout, started}`
-- `POST /api/items` `{room, text}` · `PATCH /api/items/{id}` `{text?, done?, fav?}` · `DELETE /api/items/{id}`
-- `PUT /api/layout/{piece}` `{x, z, r}` · `DELETE /api/layout` (reset)
-- `WS /ws` sends the full state on connect and after every change
+The browser loads Three.js, Leaflet, Archivo and Instrument Serif from [public/vendor](public/vendor/), alongside their license files.
